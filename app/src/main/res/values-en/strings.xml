@@ -254,7 +254,7 @@
     <string name="empty_filter_hint">Clear the search or filters.</string>
     <string name="epg_time_title">%1$s  %2$s</string>
     <string name="epg_next_program">Next: %1$s</string>
-    <string name="live_datetime">Date and time: %1$s · %2$s</string>
+    <string name="live_datetime">%1$s · %2$s</string>
     <string name="epg_range">%1$s – %2$s</string>
     <string name="settings_banner_timeout_value">%1$s</string>
     <string name="channel_backup_title">USB channel editing and backup</string>

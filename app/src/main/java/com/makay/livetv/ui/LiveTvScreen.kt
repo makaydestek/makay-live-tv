@@ -420,7 +420,7 @@ private fun InfoBanner(
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        "${TimeFormat.range(program.startTimeUtcMillis, program.endTimeUtcMillis)} ┬À ${
+                        "${TimeFormat.range(program.startTimeUtcMillis, program.endTimeUtcMillis)} · ${
                             TimeFormat.remaining(program.endTimeUtcMillis, now)
                         }",
                         color = Color(0xFFADB8C7),
