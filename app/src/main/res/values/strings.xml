@@ -205,6 +205,7 @@
     <string name="empty_filter_hint">Arama veya filtreleri temizleyin.</string>
     <string name="epg_time_title">%1$s  %2$s</string>
     <string name="epg_next_program">Sonraki: %1$s</string>
+    <string name="live_datetime">Tarih-Saat: %1$s · %2$s</string>
     <string name="epg_range">%1$s – %2$s</string>
     <string name="settings_banner_timeout_value">%1$s</string>
 

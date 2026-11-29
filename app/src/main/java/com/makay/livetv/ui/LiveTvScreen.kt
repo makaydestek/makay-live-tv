@@ -26,7 +26,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +60,7 @@ import com.makay.livetv.ui.theme.MakayPrimary
 import com.makay.livetv.ui.theme.OverlayScrim
 import com.makay.livetv.ui.theme.OverlaySurface
 import com.makay.livetv.util.TimeFormat
+import kotlinx.coroutines.delay
 
 /**
  * Canli TV ekrani: TvView yayini + uzerine binen bilgi bari + hata/durum
@@ -349,7 +353,13 @@ private fun InfoBanner(
     channel: Channel,
     epg: ChannelEpg?,
 ) {
-    val now = System.currentTimeMillis()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(60_000L - now % 60_000L)
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -364,6 +374,18 @@ private fun InfoBanner(
                 .border(1.dp, Color(0x557E9AB8), RoundedCornerShape(14.dp))
                 .padding(horizontal = 18.dp, vertical = 12.dp),
         ) {
+            Text(
+                text = stringResource(
+                    R.string.live_datetime,
+                    TimeFormat.fullDate(now),
+                    TimeFormat.time(now),
+                ),
+                modifier = Modifier.align(Alignment.End),
+                color = Color(0xFFADB8C7),
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+            Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
