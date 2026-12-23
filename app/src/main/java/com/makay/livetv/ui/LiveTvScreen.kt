@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +79,8 @@ import kotlinx.coroutines.delay
 @Composable
 fun LiveTvScreen(
     activeChannel: Channel?,
+    previewChannels: List<Channel>,
+    previewDurationMs: Long,
     channelsLoading: Boolean,
     epg: ChannelEpg?,
     playbackState: PlaybackState,
@@ -101,6 +105,23 @@ fun LiveTvScreen(
     onForwardKey: (KeyEvent) -> Boolean,
 ) {
     val rootFocus = androidx.compose.runtime.remember { FocusRequester() }
+    var previewToken by remember { mutableLongStateOf(0L) }
+    var previewVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(previewToken, liveRemoteEnabled) {
+        if (!liveRemoteEnabled) {
+            previewVisible = false
+            return@LaunchedEffect
+        }
+        if (previewVisible) {
+            delay(minOf(1_800L, previewDurationMs))
+            previewVisible = false
+        }
+    }
+    val showZapPreview: (Int) -> Unit = { delta ->
+        previewVisible = true
+        previewToken++
+        onZap(delta)
+    }
     // Odak istegi: ilk acilista ve her bindirme kapandiktan sonra tekrarlanir
     // (bindirme ekrani odagi kendi uzerine aldigindan canli TV'ye geri donulur).
     LaunchedEffect(focusToken, activeChannel?.id, liveRemoteEnabled) {
@@ -119,7 +140,7 @@ fun LiveTvScreen(
                 if (!liveRemoteEnabled) return@onPreviewKeyEvent false
                 handleKey(
                     event = event,
-                    onZap = onZap,
+                    onZap = showZapPreview,
                     onOpenChannelList = onOpenChannelList,
                     onOpenMainMenu = onOpenMainMenu,
                     onOpenEpg = onOpenEpg,
@@ -150,8 +171,16 @@ fun LiveTvScreen(
         PlaybackStatusOverlay(state = playbackState)
 
         // Bilgi bari
-        AnimatedVisibility(
-            visible = bannerVisible && activeChannel != null,
+        if (bannerVisible && previewVisible && activeChannel != null) {
+            ZapPreview(
+                channels = previewChannels,
+                channel = activeChannel,
+                epg = epg,
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
+        }
+        if (!previewVisible) AnimatedVisibility(
+            visible = bannerVisible && activeChannel != null && !previewVisible,
             enter = slideInVertically(initialOffsetY = { -it / 2 }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { -it / 2 }) + fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -347,6 +376,92 @@ private val forwardedKeyCodes = setOf(
     android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS,
     android.view.KeyEvent.KEYCODE_MEDIA_RECORD,
 )
+
+/** A short-lived channel strip shown while zapping. The cards occupy separate columns. */
+@Composable
+private fun ZapPreview(
+    channels: List<Channel>,
+    channel: Channel,
+    epg: ChannelEpg?,
+    modifier: Modifier = Modifier,
+) {
+    val index = channels.indexOfFirst { it.id == channel.id }.coerceAtLeast(0)
+    val start = (index - 3).coerceIn(0, (channels.size - 7).coerceAtLeast(0))
+    val nearby = channels.drop(start).take(7).ifEmpty { listOf(channel) }
+    val cardShape = RoundedCornerShape(14.dp)
+    val cardBackground = Brush.verticalGradient(listOf(Color(0xF02A3B52), Color(0xF0182639)))
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(60_000L - now % 60_000L)
+        }
+    }
+    BoxWithConstraints(modifier = modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 16.dp)) {
+        val listWidth = minOf(maxWidth * 0.28f, 270.dp)
+        val detailWidth = minOf(maxWidth * 0.36f, 350.dp)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.width(listWidth).clip(cardShape).background(cardBackground)
+                    .border(1.dp, Color(0x667E9AB8), cardShape).padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.channels),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    color = Color(0xFFB8C9DF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                )
+                nearby.forEach { item ->
+                    val selected = item.id == channel.id
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(36.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (selected) Color(0xFFDCE8F5) else Color.Transparent)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(item.displayNumber, color = if (selected) Color(0xFF23364A) else Color(0xFFB8C9DF),
+                            fontSize = 12.sp, modifier = Modifier.width(40.dp), maxLines = 1)
+                        Text(item.displayName, color = if (selected) Color(0xFF172536) else Color.White,
+                            fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier.width(detailWidth).clip(cardShape).background(cardBackground)
+                    .border(1.dp, Color(0x667E9AB8), cardShape).padding(14.dp),
+            ) {
+                Text(channel.displayName, color = Color.White, fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(8.dp))
+                val current = epg?.current
+                if (current != null) {
+                    Text(current.title, color = Color.White, fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(progress = { current.progressAt(now) },
+                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                        color = MakayPrimary, trackColor = Color(0x44FFFFFF))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(TimeFormat.time(current.startTimeUtcMillis), color = Color(0xFFB8C9DF), fontSize = 11.sp)
+                        Text(TimeFormat.time(current.endTimeUtcMillis), color = Color(0xFFB8C9DF), fontSize = 11.sp)
+                    }
+                } else {
+                    Text(stringResource(R.string.epg_no_data), color = Color(0xFFB8C9DF), fontSize = 13.sp)
+                }
+                epg?.next?.let { next ->
+                    Spacer(Modifier.height(10.dp))
+                    Text(stringResource(R.string.epg_next_program, next.title), color = Color(0xFFB8C9DF),
+                        fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun InfoBanner(
