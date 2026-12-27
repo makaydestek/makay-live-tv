@@ -34,7 +34,7 @@ class RecordingService : Service() {
             ACTION_STOP -> stopRecording()
             else -> stopSelf(startId)
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     private fun startRecording(intent: Intent, startId: Int) {

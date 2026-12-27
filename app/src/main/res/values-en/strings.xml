@@ -29,6 +29,9 @@
     <string name="err_tune_failed">Unable to tune channel</string>
 
     <string name="favorites">Favorites</string>
+    <string name="favorite">Favorite</string>
+    <string name="channel_locked">Locked</string>
+    <string name="channel_hidden">Hidden</string>
     <string name="filter_all">All channels</string>
     <string name="filter_favorites">Favorites only</string>
     <string name="filter_radio">Radio</string>

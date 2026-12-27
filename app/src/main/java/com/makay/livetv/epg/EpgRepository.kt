@@ -8,6 +8,7 @@ import com.makay.livetv.domain.model.Program
 import com.makay.livetv.util.SafeLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * `TvContract.Programs` tablosundan EPG okur.
@@ -17,10 +18,43 @@ import kotlinx.coroutines.withContext
  * Resmi TvContract kanal/zaman URI'si kullanilir. Bazi DTVKit saglayicilari
  * SQL selection parametrelerini guvenlik nedeniyle reddeder; bu URI filtresini
  * ContentProvider tarafinda uygular ve her kanal icin yalniz istenen araligi okur.
+ *
+ * EPG onbellekleme
+ * ----------------
+ * Sorgu sonuclari [EPG_CACHE_TTL_MS] surece onbelleklenir. Ayni aralikla
+ * tekrarlanan sorgular (orn. dakikada bir EPG yenileme) TvProvider'a gitmez.
  */
-class EpgRepository(private val context: Context) {
+class EpgRepository private constructor(private val context: Context) {
 
     private val resolver: ContentResolver get() = context.contentResolver
+
+    /** CanalId -> (zaman damgasi, program listesi) onbellegi. */
+    private val cache = ConcurrentHashMap<Long, CachedEntry>()
+
+    private data class CachedEntry(
+        val fetchedAt: Long,
+        val programs: List<Program>,
+    )
+
+    private fun cacheGet(channelId: Long, fromUtcMillis: Long, toUtcMillis: Long): List<Program>? {
+        val entry = cache[channelId] ?: return null
+        if (System.currentTimeMillis() - entry.fetchedAt > EPG_CACHE_TTL_MS) {
+            cache.remove(channelId)
+            return null
+        }
+        return entry.programs.filter { p ->
+            p.endTimeUtcMillis > fromUtcMillis && p.startTimeUtcMillis < toUtcMillis
+        }
+    }
+
+    private fun cachePut(channelId: Long, programs: List<Program>) {
+        cache[channelId] = CachedEntry(System.currentTimeMillis(), programs)
+    }
+
+    /** Tum onbellegi temizler (kanal degismis / tarama bitti mi). */
+    fun clearCache() {
+        cache.clear()
+    }
 
     /**
      * Verilen araliktaki tum programlar; `channelId` â†’ program listesi.
@@ -36,14 +70,30 @@ class EpgRepository(private val context: Context) {
         if (channels.isEmpty() || toUtcMillis <= fromUtcMillis) return@withContext emptyMap()
         val grouped = LinkedHashMap<Long, MutableList<Program>>()
         val requestedChannelIds = channels.mapTo(HashSet()) { it.id }
+        val uncachedChannels = mutableListOf<Channel>()
+
+        // Onbellekten cevaplanabilecekleri ayir.
+        for (channel in channels) {
+            val cached = cacheGet(channel.id, fromUtcMillis, toUtcMillis)
+            if (cached.isNullOrEmpty()) {
+                uncachedChannels += channel
+            } else {
+                grouped[channel.id] = cached.toMutableList()
+            }
+        }
+
         try {
-            channels.forEach { channel ->
+            uncachedChannels.forEach { channel ->
                 val uri = TvContract.buildProgramsUriForChannel(channel.id, fromUtcMillis, toUtcMillis)
                 val rows = queryPrograms(uri, PROJECTION)
                     ?: error("EPG saglayicisi bos cursor dondurdu: channel=${channel.id}")
-                rows[channel.id].orEmpty()
-                    .filter { it.endTimeUtcMillis > fromUtcMillis && it.startTimeUtcMillis < toUtcMillis }
-                    .let { if (it.isNotEmpty()) grouped[channel.id] = it.toMutableList() }
+                val programs = rows[channel.id]?.orEmpty()?.filter {
+                    it.endTimeUtcMillis > fromUtcMillis && it.startTimeUtcMillis < toUtcMillis
+                } ?: emptyList()
+                if (programs.isNotEmpty()) {
+                    grouped[channel.id] = programs.toMutableList()
+                    cachePut(channel.id, programs)
+                }
             }
         } catch (error: Exception) {
             // Bazi OEM saglayicilar derived kolonlari veya kanal/zaman URI
@@ -56,8 +106,13 @@ class EpgRepository(private val context: Context) {
                 .orEmpty()
                 .forEach { (channelId, rows) ->
                     if (channelId in requestedChannelIds) {
-                        rows.filter { it.endTimeUtcMillis > fromUtcMillis && it.startTimeUtcMillis < toUtcMillis }
-                            .let { if (it.isNotEmpty()) grouped[channelId] = it.toMutableList() }
+                        val programs = rows.filter {
+                            it.endTimeUtcMillis > fromUtcMillis && it.startTimeUtcMillis < toUtcMillis
+                        }
+                        if (programs.isNotEmpty()) {
+                            grouped[channelId] = programs.toMutableList()
+                            cachePut(channelId, programs)
+                        }
                     }
                 }
         }
@@ -132,7 +187,7 @@ class EpgRepository(private val context: Context) {
             seasonNumber = cursor.getStringOrNull(TvContract.Programs.COLUMN_SEASON_NUMBER),
             episodeNumber = cursor.getStringOrNull(TvContract.Programs.COLUMN_EPISODE_NUMBER),
             genre = cursor.getStringOrNull(TvContract.Programs.COLUMN_CANONICAL_GENRE),
-            language = null,
+            language = cursor.getStringOrNull(TvContract.Programs.COLUMN_AUDIO_LANGUAGE),
             rating = cursor.getStringOrNull(TvContract.Programs.COLUMN_CONTENT_RATING),
             posterUri = cursor.getStringOrNull(TvContract.Programs.COLUMN_POSTER_ART_URI),
         )
@@ -152,6 +207,14 @@ class EpgRepository(private val context: Context) {
         private const val TAG = "EpgRepository"
         private const val DEFAULT_LOOKAHEAD = 12 * 60 * 60 * 1000L
 
+        @Volatile
+        private var instance: EpgRepository? = null
+
+        fun getInstance(context: Context): EpgRepository =
+            instance ?: synchronized(this) {
+                instance ?: EpgRepository(context.applicationContext).also { instance = it }
+            }
+
         /** EPG'nin onbellek suresi - OEM'ler bu araliklarla gunceller. */
         const val EPG_CACHE_TTL_MS = 15 * 60 * 1000L
 
@@ -170,6 +233,7 @@ class EpgRepository(private val context: Context) {
             TvContract.Programs.COLUMN_CANONICAL_GENRE,
             TvContract.Programs.COLUMN_CONTENT_RATING,
             TvContract.Programs.COLUMN_POSTER_ART_URI,
+            TvContract.Programs.COLUMN_AUDIO_LANGUAGE,
         )
 
         /** OEM'lerin desteklemeyebilecegi turetilmis kolonlar olmadan temel liste. */

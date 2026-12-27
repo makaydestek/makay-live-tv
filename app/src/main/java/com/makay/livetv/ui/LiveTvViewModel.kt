@@ -54,10 +54,10 @@ import kotlinx.coroutines.withContext
  */
 class LiveTvViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val discovery = TvInputDiscovery(application)
-    private val channelsRepo = ChannelRepository(application, discovery)
+    private val discovery = TvInputDiscovery.getInstance(application)
+    private val channelsRepo = ChannelRepository.getInstance(application)
     private val prefs = ChannelPreferences.getInstance(application)
-    private val epgRepo = EpgRepository(application)
+    private val epgRepo = EpgRepository.getInstance(application)
     private val timerStore = TimerStore.getInstance(application)
     private val timerScheduler = TimerScheduler.getInstance(application)
     private val recordedProgramRepository = RecordedProgramRepository(application)
@@ -141,6 +141,7 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
                     _sort.value = ChannelSort.CUSTOM
                 }
                 _allChannels.value = decorated
+                epgRepo.clearCache()
                 refreshAvailability()
                 restoreSelectionIfNeeded(decorated)
                 _isLoading.value = false
@@ -587,6 +588,7 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
                 val raw = loadInitialChannelsWithRetry()
                 val fresh = parentalStore.applyTo(prefs.applyTo(raw))
                 _allChannels.value = fresh
+                epgRepo.clearCache()
                 refreshAvailability()
                 restoreSelectionIfNeeded(fresh)
             } finally {

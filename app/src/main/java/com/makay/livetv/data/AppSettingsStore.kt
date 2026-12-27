@@ -49,6 +49,12 @@ class AppSettingsStore private constructor(context: Context) {
     private val _preferredInputId = MutableStateFlow(prefs.getString(KEY_INPUT_ID, null))
     val preferredInputId: StateFlow<String?> = _preferredInputId.asStateFlow()
 
+    // ---- Kayit hedefi ----
+    private val _recordingTarget = MutableStateFlow(
+        prefs.getString(KEY_RECORDING_TARGET, RecordingTarget.INTERNAL.name) ?: RecordingTarget.INTERNAL.name
+    )
+    val recordingTarget: StateFlow<String> = _recordingTarget.asStateFlow()
+
     // ---- Ilk kurulum ----
     private val _firstLaunchDone = MutableStateFlow(prefs.getBoolean(KEY_FIRST_LAUNCH, false))
     val firstLaunchDone: StateFlow<Boolean> = _firstLaunchDone.asStateFlow()
@@ -97,6 +103,11 @@ class AppSettingsStore private constructor(context: Context) {
         _preferredInputId.value = inputId
     }
 
+    fun setRecordingTarget(target: RecordingTarget) {
+        prefs.edit().putString(KEY_RECORDING_TARGET, target.name).apply()
+        _recordingTarget.value = target.name
+    }
+
     fun setFirstLaunchDone(done: Boolean = true) {
         prefs.edit().putBoolean(KEY_FIRST_LAUNCH, done).apply()
         _firstLaunchDone.value = done
@@ -116,6 +127,7 @@ class AppSettingsStore private constructor(context: Context) {
         private const val KEY_ASPECT = "aspect_mode"
         private const val KEY_FONT_SCALE = "font_scale"
         private const val KEY_INPUT_ID = "preferred_input_id"
+        private const val KEY_RECORDING_TARGET = "recording_target"
         private const val KEY_FIRST_LAUNCH = "first_launch_done"
 
         @Volatile
@@ -126,4 +138,10 @@ class AppSettingsStore private constructor(context: Context) {
                 instance ?: AppSettingsStore(context.applicationContext).also { instance = it }
             }
     }
+}
+
+/** Kayit hedefi secenegi. */
+enum class RecordingTarget {
+    INTERNAL,
+    USB,
 }

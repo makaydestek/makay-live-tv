@@ -41,9 +41,9 @@ import kotlinx.coroutines.withContext
  * adlandirma ve ozel kanal kilitleri [ChannelPreferences] / ebeveyn kontrol
  * deposunda yerel tutulur; cihazdaki DTV kanal tablosuna yazilmaz.
  */
-class ChannelRepository(
+class ChannelRepository private constructor(
     private val context: Context,
-    private val discovery: TvInputDiscovery = TvInputDiscovery(context),
+    private val discovery: TvInputDiscovery = TvInputDiscovery.getInstance(context),
 ) {
 
     private val resolver: ContentResolver get() = context.contentResolver
@@ -232,6 +232,14 @@ class ChannelRepository(
     companion object {
         private const val TAG = "ChannelRepository"
         private const val CHANNEL_REFRESH_DEBOUNCE_MS = 180L
+
+        @Volatile
+        private var instance: ChannelRepository? = null
+
+        fun getInstance(context: Context): ChannelRepository =
+            instance ?: synchronized(this) {
+                instance ?: ChannelRepository(context.applicationContext).also { instance = it }
+            }
 
         private val PROJECTION = arrayOf(
             TvContract.Channels._ID,

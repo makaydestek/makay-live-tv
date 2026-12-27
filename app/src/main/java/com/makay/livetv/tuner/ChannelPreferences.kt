@@ -374,12 +374,13 @@ class ChannelPreferences private constructor(context: Context) {
 
     /** Favori kumesini kanal listesine uygular (tek geciste, immutable kopya). */
     suspend fun applyTo(channels: List<Channel>): List<Channel> {
-        val favs = favorites.first()
+        val data = store.data.first()
+        val favs = data[KEY_FAVORITES] ?: emptySet()
         val renames = renamedChannels.first()
-        val hidden = store.data.map { it[KEY_HIDDEN] ?: emptySet() }.first()
-        val deleted = store.data.map { it[KEY_DELETED] ?: emptySet() }.first()
-        val skipped = store.data.map { it[KEY_SKIPPED] ?: emptySet() }.first()
-        val order = store.data.map { it[KEY_ORDER].orEmpty().split('\n').filter(String::isNotBlank) }.first()
+        val hidden = data[KEY_HIDDEN] ?: emptySet()
+        val deleted = data[KEY_DELETED] ?: emptySet()
+        val skipped = data[KEY_SKIPPED] ?: emptySet()
+        val order = data[KEY_ORDER].orEmpty().split('\n').filter(String::isNotBlank)
         val recent = recentKeys.first().toSet()
         return channels.map { ch ->
             val key = favoriteKeyOf(ch)

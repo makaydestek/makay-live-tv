@@ -75,6 +75,15 @@ data class TimeShiftState(
     val currentPositionMs: Long = 0L,
 )
 
+/** Tuner sinyal durumu (gucluk/kalite/BER). */
+data class SignalState(
+    val strength: Int = 0,      // 0..100
+    val quality: Int = 0,       // 0..100
+    val ber: Long? = null,      // Bit Error Rate
+    val snr: Float? = null,     // Signal-to-Noise Ratio dB
+    val lastUpdated: Long = 0,
+)
+
 /**
  * Dahili tuner oynatmasini yoneten kontrolcu.
  *
@@ -108,10 +117,12 @@ class TunerPlayerController(
 
     private val _trackState = MutableStateFlow(TrackState())
     private val _timeShiftState = MutableStateFlow(TimeShiftState())
+    private val _signalState = MutableStateFlow(SignalState())
 
     /** Yayindaki ses/altyazi izleri (Compose bunu toplar). */
     val trackState: StateFlow<TrackState> = _trackState.asStateFlow()
     val timeShiftState: StateFlow<TimeShiftState> = _timeShiftState.asStateFlow()
+    val signalState: StateFlow<SignalState> = _signalState.asStateFlow()
 
     private val timeShiftCallback = object : TvView.TimeShiftPositionCallback() {
         override fun onTimeShiftCurrentPositionChanged(inputId: String?, timeMs: Long) {
@@ -165,14 +176,25 @@ class TunerPlayerController(
 
                 TvInputManager.VIDEO_UNAVAILABLE_REASON_WEAK_SIGNAL -> {
                     // The tuner can briefly report weak signal while locking to a channel.
+                    val now = SystemClock.elapsedRealtime()
                     if (tuneInProgress.value &&
-                        SystemClock.elapsedRealtime() - tuneStartedAtMs < TUNE_SIGNAL_GRACE_MS
+                        now - tuneStartedAtMs < TUNE_SIGNAL_GRACE_MS
                     ) {
                         weakSignalDuringTune = true
+                        _signalState.value = _signalState.value.copy(
+                            strength = 0,
+                            quality = 0,
+                            lastUpdated = now,
+                        )
                         return
                     }
                     tuneInProgress.value = false
                     confirmedChannelId = null
+                    _signalState.value = _signalState.value.copy(
+                        strength = 0,
+                        quality = 0,
+                        lastUpdated = now,
+                    )
                     onState(PlaybackState.Error(ch, str(R.string.err_weak_signal)))
                 }
 
@@ -223,6 +245,11 @@ class TunerPlayerController(
             SafeLog.i(TAG, "Tune video available: channel=${ch.id}, elapsedMs=$elapsed")
         }
         confirmedChannelId = ch.id
+        _signalState.value = _signalState.value.copy(
+            strength = 100,
+            quality = 100,
+            lastUpdated = SystemClock.elapsedRealtime(),
+        )
         onState(PlaybackState.Playing(ch))
         refreshTracks()
     }
@@ -327,6 +354,8 @@ class TunerPlayerController(
             tuneInProgress.value = false
             val error = if (weakSignalDuringTune) R.string.err_weak_signal else R.string.err_tune_timeout
             onState(PlaybackState.Error(channel, str(error)))
+            // Otomatik yeniden baglanti denemesi (tek kez).
+            scheduleReconnect()
         }
     }
 
@@ -339,7 +368,29 @@ class TunerPlayerController(
         tuneInProgress.value = false
         _trackState.value = TrackState()
         _timeShiftState.value = TimeShiftState()
+        _signalState.value = SignalState()
         onState(PlaybackState.Idle)
+    }
+
+    /** Sinyal kaybi sonrasina otomatik yeniden tune denemesini planlar. */
+    fun scheduleReconnect(delayMs: Long = 5_000L) {
+        val ch = currentChannel ?: return
+        val view = tvView ?: return
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job() + kotlinx.coroutines.Dispatchers.IO)
+        scope.launch {
+            kotlinx.coroutines.delay(delayMs)
+            if (currentChannel?.id == ch.id && confirmedChannelId != ch.id) {
+                SafeLog.i(TAG, "Otomatik yeniden tune denemesi: channel=${ch.id}")
+                tuneInProgress.value = true
+                onState(PlaybackState.Tuning(ch))
+                runCatching {
+                    view.tune(ch.inputId, android.media.tv.TvContract.buildChannelUri(ch.id))
+                }.onFailure { err ->
+                    tuneInProgress.value = false
+                    SafeLog.e(TAG, "Yeniden tune basarisiz", err)
+                }
+            }
+        }
     }
 
     fun playRecording(inputId: String, recordedProgramUri: android.net.Uri) {

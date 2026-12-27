@@ -50,6 +50,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -384,12 +386,31 @@ private fun ChannelRow(
             .padding(horizontal = if (compact) 8.dp else 16.dp, vertical = if (compact) 6.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val status = buildList {
+            if (channel.isFavorite) add(stringResource(R.string.favorite))
+            if (channel.isHd) add(stringResource(R.string.tag_hd))
+            if (channel.isRadio) add(stringResource(R.string.tag_radio))
+            if (channel.isLocallyLocked) add(stringResource(R.string.channel_locked))
+            if (channel.isLocallyHidden) add(stringResource(R.string.channel_hidden))
+        }
+
         // Kanal numarasi
         Box(
             modifier = Modifier
                 .size(width = if (compact) 40.dp else 64.dp, height = if (compact) 30.dp else 40.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(if (isActive) MakayPrimary else Color(0x55262A33)),
+                .background(if (isActive) MakayPrimary else Color(0x55262A33))
+                .semantics {
+                    contentDescription = buildString {
+                        append(channel.displayNumber)
+                        append(". ")
+                        append(channel.displayName)
+                        if (status.isNotEmpty()) {
+                            append(" — ")
+                            append(status.joinToString("; "))
+                        }
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
             Text(

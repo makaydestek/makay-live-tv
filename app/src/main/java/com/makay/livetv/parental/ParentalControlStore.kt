@@ -4,10 +4,12 @@ import android.content.Context
 import com.makay.livetv.domain.model.Channel
 import com.makay.livetv.domain.model.Program
 import java.security.MessageDigest
+import java.security.SecureRandom
 
 /** Uygulama ici PIN ve yerel kanal kilitleri. TV saglayicisindaki kilitlere dokunmaz. */
 class ParentalControlStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("livetv_parental", Context.MODE_PRIVATE)
+    private val random = SecureRandom()
 
     val hasPin: Boolean get() = !prefs.getString(KEY_PIN_HASH, null).isNullOrBlank()
     val maxAllowedAge: Int? get() = prefs.getInt(KEY_MAX_AGE, AGE_LIMIT_OFF).takeIf { it != AGE_LIMIT_OFF }
@@ -17,20 +19,26 @@ class ParentalControlStore(context: Context) {
 
     fun setPin(pin: String): Boolean {
         if (pin.length !in 4..8 || pin.any { !it.isDigit() }) return false
-        prefs.edit().putString(KEY_PIN_HASH, hash(pin)).apply()
+        val salt = generateSalt()
+        prefs.edit()
+            .putString(KEY_PIN_HASH, hash(pin, salt))
+            .putString(KEY_PIN_SALT, salt)
+            .apply()
         return true
     }
 
     fun verify(pin: String): Boolean {
-        val stored = prefs.getString(KEY_PIN_HASH, null) ?: return false
-        val supplied = hash(pin)
-        return MessageDigest.isEqual(stored.toByteArray(), supplied.toByteArray())
+        val storedHash = prefs.getString(KEY_PIN_HASH, null) ?: return false
+        val salt = prefs.getString(KEY_PIN_SALT, null) ?: return false
+        val supplied = hash(pin, salt)
+        return MessageDigest.isEqual(storedHash.toByteArray(), supplied.toByteArray())
     }
 
     fun clearPin(pin: String): Boolean {
         if (!verify(pin)) return false
         prefs.edit()
             .remove(KEY_PIN_HASH)
+            .remove(KEY_PIN_SALT)
             .remove(KEY_LOCKED)
             .remove(KEY_MENU_LOCK)
             .putInt(KEY_MAX_AGE, AGE_LIMIT_OFF)
@@ -71,9 +79,15 @@ class ParentalControlStore(context: Context) {
     fun applyTo(channels: List<Channel>): List<Channel> =
         channels.map { it.copy(isLocallyLocked = isLocked(it)) }
 
-    private fun hash(pin: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(("MakayLiveTV:$pin").toByteArray(Charsets.UTF_8))
+    private fun hash(pin: String, salt: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(("MakayLiveTV:$pin:$salt").toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
+
+    private fun generateSalt(): String {
+        val bytes = ByteArray(16)
+        random.nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
 
     private fun ageFromRating(raw: String?): Int? {
         val value = raw?.uppercase().orEmpty()
@@ -91,6 +105,7 @@ class ParentalControlStore(context: Context) {
 
     companion object {
         private const val KEY_PIN_HASH = "pin_hash"
+        private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_LOCKED = "locked_channels"
         private const val KEY_MAX_AGE = "max_allowed_age"
         private const val KEY_MENU_LOCK = "menu_lock"

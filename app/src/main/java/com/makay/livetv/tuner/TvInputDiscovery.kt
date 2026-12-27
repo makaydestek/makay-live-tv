@@ -2,6 +2,7 @@ package com.makay.livetv.tuner
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.media.tv.TvInputInfo
 import android.media.tv.TvInputManager
 import android.os.Build
@@ -20,7 +21,7 @@ import com.makay.livetv.util.SafeLog
  * biz de buradan okur ve `TvView` ile oynatiriz. Referans uygulamanin
  * (`com.nes.seilivetv`) `NesTvView.tuneChannel()` akisi da ayni mekanizmayi kullanir.
  */
-class TvInputDiscovery(private val context: Context) {
+class TvInputDiscovery private constructor(private val context: Context) {
 
     private val manager: TvInputManager? =
         context.getSystemService(Context.TV_INPUT_SERVICE) as? TvInputManager
@@ -146,8 +147,9 @@ class TvInputDiscovery(private val context: Context) {
             if (info.isPassthroughInput()) 0 else 1
         }
 
+    @Suppress("DEPRECATION")
     private fun isPackageInstalled(packageName: String): Boolean =
-        runCatching { context.packageManager.getPackageInfo(packageName, 0) }.isSuccess
+        runCatching<PackageInfo?> { context.packageManager.getPackageInfo(packageName, 0) }.isSuccess
 
     private fun priorityOf(entry: TvInputEntry): Int = when {
         entry.packageName.contains("droidlogic", ignoreCase = true) -> 100
@@ -165,5 +167,13 @@ class TvInputDiscovery(private val context: Context) {
         const val DROIDLOGIC_INPUT_PACKAGE = "org.dtvkit.inputsource"
         const val DROIDLOGIC_INPUT_PACKAGE_ALT = "com.droidlogic.dtvkit.inputsource"
         const val GOOGLE_DTV_INPUT_PACKAGE = "com.google.android.tv.dtvinput"
+
+        @Volatile
+        private var instance: TvInputDiscovery? = null
+
+        fun getInstance(context: Context): TvInputDiscovery =
+            instance ?: synchronized(this) {
+                instance ?: TvInputDiscovery(context.applicationContext).also { instance = it }
+            }
     }
 }

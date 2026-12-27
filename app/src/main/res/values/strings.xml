@@ -32,6 +32,9 @@
 
     <!-- Menü / liste -->
     <string name="favorites">Favoriler</string>
+    <string name="favorite">Favori</string>
+    <string name="channel_locked">Kilitli</string>
+    <string name="channel_hidden">Gizli</string>
     <string name="filter_all">Tüm kanallar</string>
     <string name="filter_favorites">Yalnızca favoriler</string>
     <string name="filter_radio">Radyo</string>

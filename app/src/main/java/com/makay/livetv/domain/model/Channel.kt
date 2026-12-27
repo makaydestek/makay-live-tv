@@ -55,10 +55,11 @@ data class Channel(
      */
     private val looksAudioOnly: Boolean
         get() {
-            val st = serviceType?.uppercase().orEmpty()
-            if (st.contains("RADIO") && !st.contains("TV") && !st.contains("VIDEO")) return true
             val vf = videoFormat?.uppercase().orEmpty()
-            return vf.isBlank() && st.isBlank()
+            if (vf.isNotBlank()) return false
+            val st = serviceType?.uppercase().orEmpty()
+            return st.contains("RADIO") && !st.contains("TV") && !st.contains("VIDEO") ||
+                (vf.isBlank() && st.isBlank())
         }
 
     val isHd: Boolean
