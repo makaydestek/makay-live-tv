@@ -32,6 +32,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.makay.livetv.R
 import com.makay.livetv.domain.model.Channel
 import com.makay.livetv.util.SafeLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -114,6 +118,9 @@ class TunerPlayerController(
     private var trackingTimeShift = false
     private var initialTuneRetried = false
     private var weakSignalDuringTune = false
+    /** Tuner tune isteğine herhangi bir geri bildirim verdi mi (TUNING/BUFFERING vb.). */
+    private var tuneFeedbackReceived = false
+    private var reconnectJob: Job? = null
 
     private val _trackState = MutableStateFlow(TrackState())
     private val _timeShiftState = MutableStateFlow(TimeShiftState())
@@ -164,6 +171,8 @@ class TunerPlayerController(
 
         override fun onVideoUnavailable(inputId: String?, reason: Int) {
             val ch = currentChannel?.takeIf { it.inputId == inputId } ?: return
+            // Tuner isteği aldı ve durum bildiriyor; tune tekrarına gerek yok.
+            tuneFeedbackReceived = true
             if (lastVideoUnavailableReason != reason) {
                 lastVideoUnavailableReason = reason
                 val elapsed = SystemClock.elapsedRealtime() - tuneStartedAtMs
@@ -278,6 +287,8 @@ class TunerPlayerController(
     }
 
     fun detach() {
+        reconnectJob?.cancel()
+        reconnectJob = null
         tvView?.let { view ->
             runCatching {
                 view.setCallback(null)
@@ -305,6 +316,8 @@ class TunerPlayerController(
         if (currentChannel == channel && (confirmedChannelId == channel.id || tuneInProgress.value)) return
         val inputChanged = currentChannel?.inputId != channel.inputId
         if (inputChanged) hasConfirmedPlayback = false
+        reconnectJob?.cancel()
+        reconnectJob = null
         currentChannel = channel
         confirmedChannelId = null
         tuneStartedAtMs = SystemClock.elapsedRealtime()
@@ -315,6 +328,7 @@ class TunerPlayerController(
         SafeLog.i(TAG, "Tune sent: channel=${channel.id}, appWaitMs=${tuneStartedAtMs - requestedAtMs}, previousWatchMs=$previousWatchMs")
         initialTuneRetried = false
         weakSignalDuringTune = false
+        tuneFeedbackReceived = false
         tuneInProgress.value = true
         onState(PlaybackState.Tuning(channel))
         runCatching {
@@ -337,7 +351,10 @@ class TunerPlayerController(
 
     suspend fun waitForConfirmation(channel: Channel) {
         if (!tuneInProgress.value || currentChannel != channel) return
-        if (!hasConfirmedPlayback && !initialTuneRetried) {
+        // Yalnızca tuner hiç geri bildirim vermediyse tek sefer yeniden dene.
+        // Tune sırasında TUNING/BUFFERING geldiyse ikinci tune decoder'ı
+        // yeniden başlatır ve yavaş açılışa neden olur.
+        if (!hasConfirmedPlayback && !initialTuneRetried && !tuneFeedbackReceived) {
             val retryIn = INITIAL_RETRY_DELAY_MS - (SystemClock.elapsedRealtime() - tuneStartedAtMs)
             val finished = withTimeoutOrNull(retryIn) {
                 tuneInProgress.first { !it }
@@ -360,6 +377,8 @@ class TunerPlayerController(
     }
 
     fun stop() {
+        reconnectJob?.cancel()
+        reconnectJob = null
         runCatching { tvView?.reset() }.onFailure { SafeLog.w(TAG, "reset", it) }
         currentChannel = null
         confirmedChannelId = null
@@ -376,19 +395,23 @@ class TunerPlayerController(
     fun scheduleReconnect(delayMs: Long = 5_000L) {
         val ch = currentChannel ?: return
         val view = tvView ?: return
-        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job() + kotlinx.coroutines.Dispatchers.IO)
-        scope.launch {
-            kotlinx.coroutines.delay(delayMs)
-            if (currentChannel?.id == ch.id && confirmedChannelId != ch.id) {
-                SafeLog.i(TAG, "Otomatik yeniden tune denemesi: channel=${ch.id}")
-                tuneInProgress.value = true
-                onState(PlaybackState.Tuning(ch))
-                runCatching {
-                    view.tune(ch.inputId, android.media.tv.TvContract.buildChannelUri(ch.id))
-                }.onFailure { err ->
-                    tuneInProgress.value = false
-                    SafeLog.e(TAG, "Yeniden tune basarisiz", err)
-                }
+        reconnectJob?.cancel()
+        reconnectJob = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+            delay(delayMs)
+            if (currentChannel?.id != ch.id || confirmedChannelId == ch.id) return@launch
+            SafeLog.i(TAG, "Otomatik yeniden tune denemesi: channel=${ch.id}")
+            tuneStartedAtMs = SystemClock.elapsedRealtime()
+            initialTuneRetried = false
+            weakSignalDuringTune = false
+            tuneFeedbackReceived = false
+            lastVideoUnavailableReason = null
+            tuneInProgress.value = true
+            onState(PlaybackState.Tuning(ch))
+            runCatching {
+                view.tune(ch.inputId, android.media.tv.TvContract.buildChannelUri(ch.id))
+            }.onFailure { err ->
+                tuneInProgress.value = false
+                SafeLog.e(TAG, "Yeniden tune basarisiz", err)
             }
         }
     }
@@ -679,7 +702,7 @@ fun TunerTvView(
 }
 
 private const val CHANNEL_TUNE_DEBOUNCE_MS = 60L
-private const val MAX_TUNE_IN_FLIGHT_MS = 1_600L
+private const val MAX_TUNE_IN_FLIGHT_MS = 600L
 private const val INITIAL_RETRY_DELAY_MS = 1_800L
 private const val TUNE_TIMEOUT_MS = 4_300L
 
