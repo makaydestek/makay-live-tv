@@ -116,12 +116,8 @@ class TunerPlayerController(
     private var playbackConfirmedAtMs: Long? = null
     private var lastVideoUnavailableReason: Int? = null
     private var trackingTimeShift = false
-    private var initialTuneRetried = false
     private var weakSignalDuringTune = false
-    /** Tuner tune isteğine herhangi bir geri bildirim verdi mi (TUNING/BUFFERING vb.). */
-    private var tuneFeedbackReceived = false
     private var reconnectJob: Job? = null
-
     private val _trackState = MutableStateFlow(TrackState())
     private val _timeShiftState = MutableStateFlow(TimeShiftState())
     private val _signalState = MutableStateFlow(SignalState())
@@ -171,8 +167,6 @@ class TunerPlayerController(
 
         override fun onVideoUnavailable(inputId: String?, reason: Int) {
             val ch = currentChannel?.takeIf { it.inputId == inputId } ?: return
-            // Tuner isteği aldı ve durum bildiriyor; tune tekrarına gerek yok.
-            tuneFeedbackReceived = true
             if (lastVideoUnavailableReason != reason) {
                 lastVideoUnavailableReason = reason
                 val elapsed = SystemClock.elapsedRealtime() - tuneStartedAtMs
@@ -326,9 +320,7 @@ class TunerPlayerController(
         lastVideoUnavailableReason = null
         _timeShiftState.value = TimeShiftState(available = !inputChanged && _timeShiftState.value.available)
         SafeLog.i(TAG, "Tune sent: channel=${channel.id}, appWaitMs=${tuneStartedAtMs - requestedAtMs}, previousWatchMs=$previousWatchMs")
-        initialTuneRetried = false
         weakSignalDuringTune = false
-        tuneFeedbackReceived = false
         tuneInProgress.value = true
         onState(PlaybackState.Tuning(channel))
         runCatching {
@@ -340,33 +332,12 @@ class TunerPlayerController(
         }
     }
 
-    /** Wait for the active request's callback before sending the latest selection. */
-    suspend fun awaitTuneSlot(channel: Channel) {
-        if (!tuneInProgress.value || currentChannel == channel) return
-        val remaining = MAX_TUNE_IN_FLIGHT_MS - (SystemClock.elapsedRealtime() - tuneStartedAtMs)
-        if (remaining > 0) {
-            withTimeoutOrNull(remaining) { tuneInProgress.first { !it } }
-        }
-    }
-
     suspend fun waitForConfirmation(channel: Channel) {
         if (!tuneInProgress.value || currentChannel != channel) return
-        // Yalnızca tuner hiç geri bildirim vermediyse tek sefer yeniden dene.
-        // Tune sırasında TUNING/BUFFERING geldiyse ikinci tune decoder'ı
-        // yeniden başlatır ve yavaş açılışa neden olur.
-        if (!hasConfirmedPlayback && !initialTuneRetried && !tuneFeedbackReceived) {
-            val retryIn = INITIAL_RETRY_DELAY_MS - (SystemClock.elapsedRealtime() - tuneStartedAtMs)
-            val finished = withTimeoutOrNull(retryIn) {
-                tuneInProgress.first { !it }
-            }
-            if (finished != null || !tuneInProgress.value || currentChannel != channel) return
-            val view = tvView ?: return
-            initialTuneRetried = true
-            runCatching { view.tune(channel.inputId, TvContract.buildChannelUri(channel.id)) }
-                .onFailure { SafeLog.w(TAG, "ilk tune yeniden deneme", it) }
-        }
         val remaining = TUNE_TIMEOUT_MS - (SystemClock.elapsedRealtime() - tuneStartedAtMs)
-        val finished = withTimeoutOrNull(remaining) { tuneInProgress.first { !it } }
+        val finished = withTimeoutOrNull(remaining.coerceAtLeast(500L)) {
+            tuneInProgress.first { !it }
+        }
         if (finished == null && tuneInProgress.value && currentChannel == channel) {
             tuneInProgress.value = false
             val error = if (weakSignalDuringTune) R.string.err_weak_signal else R.string.err_tune_timeout
@@ -401,9 +372,7 @@ class TunerPlayerController(
             if (currentChannel?.id != ch.id || confirmedChannelId == ch.id) return@launch
             SafeLog.i(TAG, "Otomatik yeniden tune denemesi: channel=${ch.id}")
             tuneStartedAtMs = SystemClock.elapsedRealtime()
-            initialTuneRetried = false
             weakSignalDuringTune = false
-            tuneFeedbackReceived = false
             lastVideoUnavailableReason = null
             tuneInProgress.value = true
             onState(PlaybackState.Tuning(ch))
@@ -689,22 +658,19 @@ fun TunerTvView(
             return@LaunchedEffect
         }
         val view = controller.tvView ?: return@LaunchedEffect
-        // Coalesce rapid selections to one newest target before touching TIF.
+        // Hızlı zap sırasında birden fazla kanal seçimini tek en son hedefe
+        // daraltır. Debounce süresi geçmeden başka bir LaunchedEffect iptal
+        // eder, dolayısıyla tune isteği asla birikmez.
         delay(CHANNEL_TUNE_DEBOUNCE_MS)
-        view.awaitAttachedToWindow()
-        // OEM Live TV waits for its current TV session/tune state. Keep one
-        // request in flight and let newer selections replace the pending one.
-        controller.awaitTuneSlot(target)
         if (!currentCoroutineContext().isActive) return@LaunchedEffect
+        view.awaitAttachedToWindow()
         controller.tune(target, requestedAtMs)
         controller.waitForConfirmation(target)
     }
 }
 
-private const val CHANNEL_TUNE_DEBOUNCE_MS = 60L
-private const val MAX_TUNE_IN_FLIGHT_MS = 600L
-private const val INITIAL_RETRY_DELAY_MS = 1_800L
-private const val TUNE_TIMEOUT_MS = 4_300L
+private const val CHANNEL_TUNE_DEBOUNCE_MS = 80L
+private const val TUNE_TIMEOUT_MS = 5_000L
 
 private suspend fun TvView.awaitAttachedToWindow() {
     if (isAttachedToWindow) return
